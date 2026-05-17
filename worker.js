@@ -313,6 +313,7 @@ async function runCheck(env) {
 
       const detail = await fetchProgramDetail(item.id, cookie);
       if (!detail || !detail.title) continue;
+      if (!detail.isLive) continue; // 只推送直播节目
       if (!matchKeywords(detail.title)) continue;
 
       const dedupeKey = `${detail.title}|${item.dt.getTime()}`;

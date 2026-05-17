@@ -347,6 +347,8 @@ def main():
                 detail = fetch_program_detail(item["id"], cookies)
                 if not detail or not detail["title"]:
                     continue
+                if not detail["live"]:  # 只推送直播节目
+                    continue
                 if not match_keywords(detail["title"]):
                     continue
 
