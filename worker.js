@@ -73,7 +73,7 @@ async function getSessionCookie() {
     const cookies = [...raw.matchAll(/\b(NOWSESSIONID|NOW_SESSION|LANG)=([^;,\s]*)/g)]
       .map(m => `${m[1]}=${m[2]}`)
       .join("; ");
-    console.log(`Session cookie 获取成功: ${cookies.slice(0, 80)}`);
+    console.log(cookies ? "已取得节目表 Cookie" : "未取得节目表 Cookie");
     return cookies;
   } catch (e) {
     console.warn(`获取 session cookie 失败: ${e}`);
@@ -135,13 +135,25 @@ async function fetchScheduleItems(channelId, cookie) {
   return items;
 }
 
+// 详情接口的标志有时缺失或与标题不符。只匹配明确的直播标签，避免误推“直播回顾”等节目。
+function liveSource(flag, title) {
+  if (/^(?:Y|true|1)$/i.test(String(flag ?? "").trim())) return "api";
+  const name = title.normalize("NFKC");
+  if (/重播|重溫|重温|錄播|录播|回放|\breplay\b/i.test(name)) return "";
+  if (/[\[【(]\s*(?:(?:現場|现场)?直播|live)\s*[\]】)]/i.test(name)) return "title";
+  return "";
+}
+
 // ── 调用详情 API 获取节目名 ───────────────────────────────────────────────────
 async function fetchProgramDetail(programId, cookie) {
   const url = `${BASE_URL}/tvguide/epgprogramdetail?programId=${programId}`;
   const headers = { ...FETCH_HEADERS, Cookie: cookie, "X-Requested-With": "XMLHttpRequest" };
   try {
     const resp = await fetch(url, { headers });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      console.warn("节目详情获取失败", programId, "HTTP", resp.status);
+      return null;
+    }
     const data = await resp.json();
     // 字段名从 jQuery 代码推断：chiSeriesName / chiProgName / isLive
     const seriesName = (data.chiSeriesName || data.engSeriesName || "").trim();
@@ -154,9 +166,10 @@ async function fetchProgramDetail(programId, cookie) {
     } else {
       title = progName;
     }
-    const isLive = data.isLive === "Y" || data.isLive === true;
     if (!title || title.startsWith("请留意") || title.startsWith("請留意")) return null;
-    console.log(`Program ${programId}: "${title}", isLive=${isLive}`);
+    const source = liveSource(data.isLive, title);
+    const isLive = Boolean(source);
+    console.log(`Program ${programId}: "${title}", isLive=${isLive}, source=${source || 'none'}, API.isLive=${JSON.stringify(data.isLive) ?? 'missing'}`);
     return { title, isLive };
   } catch (e) {
     console.warn(`Program detail ${programId}: ${e}`);
@@ -297,12 +310,12 @@ async function runCheck(env) {
 
   for (const chId of CHANNEL_IDS) {
     const items = await fetchScheduleItems(chId, cookie);
-    console.log(`CH ${chId}: 共 ${items.length} 个节目时间点`);
 
     const upcoming = items.filter(p => {
       const diff = p.dt.getTime() - nowMs;
       return diff > loMs && diff <= hiMs;
     });
+    console.log(`CH ${chId}: 共 ${items.length} 个节目时间点，提醒窗口内 ${upcoming.length} 个`);
 
     for (const item of upcoming) {
       if (sentThisRun.has(item.id)) continue;
@@ -348,7 +361,7 @@ export default {
     const url = new URL(request.url);
     if (url.searchParams.get("test") === "1") {
       ctx.waitUntil(runCheck(env, ctx));
-      return new Response("触发成功，请查看 Telegram 和日志", { status: 200 });
+      return new Response("已启动节目检查。仅符合提醒时间、直播及去重等条件时才会推送，请查看运行日志。", { status: 200 });
     }
     // 清空所有 KV 记录（sent + del），用法：?flush=1
     if (url.searchParams.get("flush") === "1") {
